@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: https: vscode-webview: http://localhost:*;">
+  <title>图像缩略图</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      font-family: sans-serif;
+      background: #1a1a1a;
+      color: #fff;
+    }
+
+    button {
+      margin: 0 0.5em;
+      padding: 0.5em 1em;
+      font-size: 1em;
+      cursor: pointer;
+      border: none;
+      border-radius: 4px;
+      background: #555;
+      color: #fff;
+    }
+
+    button:hover {
+      background: #666;
+    }
+
+    /* Grid View */
+    #grid-view {
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .filter-bar {
+      margin-bottom: 20px;
+      padding: 15px;
+      background: #2a2a2a;
+      border-radius: 8px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .filter-label {
+      font-weight: bold;
+    }
+
+    .filter-btn {
+      padding: 0.4em 1em;
+      border: 1px solid #555;
+      border-radius: 4px;
+      background: #333;
+      color: #ddd;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .filter-btn:hover {
+      background: #444;
+      border-color: #666;
+    }
+
+    .filter-btn.active {
+      background: #2196F3;
+      border-color: #2196F3;
+    }
+
+    .thumbnails-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 15px;
+    }
+
+    .thumbnail-item {
+      position: relative;
+      background: #2a2a2a;
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+      border: 2px solid transparent;
+    }
+
+    .thumbnail-item:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 8px 16px rgba(0,0,0,0.3);
+      border-color: #2196F3;
+    }
+
+    .thumbnail-image {
+      width: 100%;
+      height: 140px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .thumbnail-info {
+      padding: 8px;
+    }
+
+    .thumbnail-name {
+      font-size: 0.85em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 4px;
+    }
+
+    .thumbnail-label {
+      font-size: 0.75em;
+      color: #2196F3;
+      padding: 2px 6px;
+      background: rgba(33, 150, 243, 0.2);
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    .thumbnail-label.unlabeled {
+      color: #999;
+      background: rgba(153, 153, 153, 0.2);
+    }
+
+    .stats {
+      margin-top: 20px;
+      padding: 15px;
+      background: #2a2a2a;
+      border-radius: 8px;
+      text-align: center;
+      color: #aaa;
+    }
+  </style>
+</head>
+
+<body tabindex="0" style="outline: none;">
+  <div id="grid-view">
+    <div class="filter-bar" id="filterBar">
+      <span class="filter-label">筛选:</span>
+      <button class="filter-btn active" data-filter="all">全部</button>
+      <button class="filter-btn" data-filter="unlabeled">未标注</button>
+      <button class="filter-btn" data-filter="labeled">已标注</button>
+    </div>
+
+    <div class="thumbnails-grid" id="thumbnailsGrid"></div>
+
+    <div class="stats">
+      <span id="statsText">共 0 张图片</span>
+    </div>
+  </div>
+
+  <script>
+    // Get VSCode API
+    const vscode = window.acquireVsCodeApi();
+
+    // View state
+    const ViewState = {
+      filter: 'all',
+      allImages: [],
+      filteredImages: [],
+      annotations: {},
+      labels: []
+    };
+
+    // DOM elements
+    const filterBar = document.getElementById('filterBar');
+    const thumbnailsGrid = document.getElementById('thumbnailsGrid');
+    const statsText = document.getElementById('statsText');
+
+    // ===== Message handling =====
+    window.addEventListener('message', event => {
+      const message = event.data;
+
+      switch (message.type) {
+        case 'init':
+          ViewState.allImages = message.images;
+          ViewState.annotations = message.annotations || {};
+          ViewState.labels = message.labels || ['类别1', '类别2', '类别3', '类别4', '类别5', '类别6', '类别7', '类别8', '类别9'];
+
+          // Initialize filter buttons with dynamic labels
+          initFilterButtons();
+
+          // Apply filter and show grid
+          applyFilter(ViewState.filter);
+          break;
+
+        case 'labelsUpdated':
+          ViewState.annotations = message.annotations || {};
+          // Re-initialize filter buttons to show newly used labels
+          initFilterButtons();
+          // Re-apply current filter to update filtered images
+          applyFilter(ViewState.filter);
+          renderThumbnails();
+          break;
+      }
+    });
+
+    // Notify extension that webview is ready
+    vscode.postMessage({ type: 'ready' });
+
+    // Auto-focus body to enable keyboard shortcuts
+    document.body.focus();
+
+    // Focus body when clicking on grid (but not on buttons)
+    document.getElementById('grid-view').addEventListener('click', (e) => {
+      // Use setTimeout to handle focus after click event completes
+      setTimeout(() => {
+        if (e.target.tagName !== 'BUTTON') {
+          // Blur any focused button
+          if (document.activeElement && document.activeElement.tagName === 'BUTTON') {
+            document.activeElement.blur();
+          }
+          document.body.focus();
+        }
+      }, 0);
+    });
+
+    // ===== Filter functionality =====
+    function initFilterButtons() {
+      // Clear existing label buttons
+      const existingLabelBtns = filterBar.querySelectorAll('.filter-btn[data-filter]:not([data-filter="all"]):not([data-filter="unlabeled"]):not([data-filter="labeled"])');
+      existingLabelBtns.forEach(btn => btn.remove());
+
+      // Add buttons for each unique label
+      const uniqueLabels = [...new Set(Object.values(ViewState.annotations))];
+      uniqueLabels.sort().forEach(label => {
+        const btn = document.createElement('button');
+        btn.className = 'filter-btn';
+        btn.dataset.filter = label;
+        btn.textContent = label;
+        filterBar.appendChild(btn);
+      });
+
+      // Add click handlers
+      filterBar.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          filterBar.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          applyFilter(btn.dataset.filter);
+        });
+      });
+    }
+
+    function applyFilter(filterType) {
+      ViewState.filter = filterType;
+
+      ViewState.filteredImages = ViewState.allImages.filter(img => {
+        const label = ViewState.annotations[img.name];
+
+        if (filterType === 'all') return true;
+        if (filterType === 'unlabeled') return !label;
+        if (filterType === 'labeled') return !!label;
+        return label === filterType;
+      });
+
+      statsText.textContent = `显示 ${ViewState.filteredImages.length} / ${ViewState.allImages.length} 张图片`;
+
+      // Re-render thumbnails after filter changes
+      renderThumbnails();
+    }
+
+    // ===== Grid view rendering =====
+    function renderThumbnails() {
+      thumbnailsGrid.innerHTML = '';
+
+      ViewState.filteredImages.forEach(img => {
+        const label = ViewState.annotations[img.name];
+        // Use relativePath if available, otherwise use name
+        const displayName = img.relativePath || img.name;
+
+        const item = document.createElement('div');
+        item.className = 'thumbnail-item';
+        item.innerHTML = `
+          <img src="${img.uri}" alt="${displayName}" class="thumbnail-image" loading="lazy">
+          <div class="thumbnail-info">
+            <div class="thumbnail-name" title="${displayName}">${displayName}</div>
+            ${label ? `<span class="thumbnail-label">${label}</span>` : '<span class="thumbnail-label unlabeled">未标注</span>'}
+          </div>
+        `;
+
+        item.addEventListener('click', () => {
+          // Find the index in all images array
+          const allImagesIndex = ViewState.allImages.indexOf(img);
+          openThumbnail(allImagesIndex);
+        });
+        thumbnailsGrid.appendChild(item);
+      });
+    }
+
+    function openThumbnail(index) {
+      const img = ViewState.allImages[index];
+
+      // Send message to extension to open detail view
+      vscode.postMessage({
+        type: 'openDetail',
+        index: index,
+        filter: ViewState.filter
+      });
+    }
+
+    // ===== Keyboard shortcuts =====
+    document.addEventListener('keydown', (e) => {
+      // ESC to go back
+      if (e.key === 'Escape') {
+        vscode.postMessage({ type: 'close' });
+      }
+    });
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: https: vscode-webview: http://localhost:*;">
+  <title>图像浏览</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      font-family: sans-serif;
+      background: #1a1a1a;
+      color: #fff;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #detail-view {
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #detail-status {
+      position: fixed;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 14px;
+      background: rgba(0, 0, 0, 0.7);
+      color: #fff;
+      padding: 0.5em 1em;
+      border-radius: 5px;
+      z-index: 10;
+      cursor: text;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #detail-container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 60px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+    }
+
+    #detail-container.dragging {
+      cursor: grabbing;
+    }
+
+    #detail-image-wrapper {
+      position: relative;
+      transform-origin: center center;
+      will-change: transform;
+    }
+
+    #detail-image {
+      display: block;
+      user-select: none;
+      -webkit-user-select: none;
+      pointer-events: auto;
+    }
+
+    .detail-controls {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 60px;
+      background: rgba(40, 40, 40, 0.95);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1em;
+      z-index: 10;
+    }
+
+    button {
+      margin: 0 0.5em;
+      padding: 0.5em 1em;
+      font-size: 1em;
+      cursor: pointer;
+      border: none;
+      border-radius: 4px;
+      background: #555;
+      color: #fff;
+    }
+
+    button:hover {
+      background: #666;
+    }
+
+    #jump-input-container {
+      display: inline-flex;
+      border: 1px solid #666;
+      border-radius: 4px;
+      overflow: hidden;
+      background: #333;
+      font-size: 16px;
+    }
+
+    #jump-input {
+      width: 60px;
+      text-align: right;
+      border: none;
+      outline: none;
+      padding: 0.5em 0.8em;
+      background: #333;
+      color: #fff;
+      font-size: inherit;
+    }
+
+    #jump-input-container span {
+      padding: 0.5em 0.8em;
+      background: #444;
+      color: #aaa;
+    }
+
+    #label-select {
+      width: 150px;
+      padding: 0.5em;
+      border: 1px solid #666;
+      border-radius: 4px;
+      background: #333;
+      color: #fff;
+      font-size: 1em;
+      cursor: pointer;
+    }
+
+    #label-select:focus {
+      outline: none;
+      border-color: #4CAF50;
+    }
+
+    /* Custom context menu */
+    .context-menu {
+      display: none;
+      position: fixed;
+      z-index: 100;
+      background: #2a2a2a;
+      border: 1px solid #555;
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      min-width: 160px;
+      padding: 4px 0;
+      font-size: 13px;
+      overflow: hidden;
+    }
+
+    .context-menu.visible {
+      display: block;
+    }
+
+    .context-menu-item {
+      padding: 8px 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #ddd;
+      transition: background 0.15s;
+    }
+
+    .context-menu-item:hover {
+      background: #3a3a3a;
+      color: #fff;
+    }
+
+    .context-menu-item .icon {
+      font-size: 14px;
+      width: 18px;
+      text-align: center;
+    }
+
+    /* Toast notification */
+    .toast {
+      position: fixed;
+      top: 50px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: rgba(0, 0, 0, 0.85);
+      color: #fff;
+      padding: 10px 24px;
+      border-radius: 6px;
+      font-size: 14px;
+      z-index: 200;
+      opacity: 0;
+      transition: opacity 0.3s, transform 0.3s;
+      pointer-events: none;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast.success {
+      border-left: 3px solid #4CAF50;
+    }
+
+    .toast.error {
+      border-left: 3px solid #f44336;
+    }
+
+    /* Zoom indicator */
+    #zoom-indicator {
+      position: fixed;
+      bottom: 70px;
+      right: 10px;
+      background: rgba(0, 0, 0, 0.7);
+      color: #fff;
+      padding: 0.5em 1em;
+      border-radius: 5px;
+      font-size: 12px;
+      z-index: 10;
+      transition: opacity 0.3s;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #zoom-indicator.visible {
+      opacity: 1;
+    }
+  </style>
+</head>
+
+<body tabindex="0" style="outline: none;">
+  <div id="detail-view">
+    <div id="detail-status"></div>
+    <div id="detail-container">
+      <div id="detail-image-wrapper">
+        <img id="detail-image" src="" alt="Image">
+      </div>
+    </div>
+
+    <div class="detail-controls">
+      <button id="back-btn" onclick="goBackToGrid()">← 返回</button>
+      <div id="jump-input-container">
+        <input id="jump-input" type="text" inputmode="numeric" pattern="[0-9]*" />
+        <span id="total-count">/ 0</span>
+      </div>
+      <button onclick="prevImage()">← 上一张</button>
+      <button onclick="nextImage()">下一张 →</button>
+      <select id="label-select">
+        <option value="">未标注</option>
+      </select>
+    </div>
+
+    <div id="zoom-indicator">100%</div>
+
+    <!-- Custom context menu -->
+    <div class="context-menu" id="contextMenu">
+      <div class="context-menu-item" id="copyImageBtn">
+        <span class="icon">📋</span>
+        <span>复制图片</span>
+      </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <script>
+    // Get VSCode API
+    const vscode = window.acquireVsCodeApi();
+
+    // View state
+    const ViewState = {
+      allImages: [],
+      displayList: [],
+      annotations: {},
+      labels: [],
+      currentIndex: 0
+    };
+
+    // DOM elements
+    const detailImage = document.getElementById('detail-image');
+    const detailImageWrapper = document.getElementById('detail-image-wrapper');
+    const detailContainer = document.getElementById('detail-container');
+    const detailStatus = document.getElementById('detail-status');
+    const jumpInput = document.getElementById('jump-input');
+    const totalCountSpan = document.getElementById('total-count');
+    const labelSelect = document.getElementById('label-select');
+    const zoomIndicator = document.getElementById('zoom-indicator');
+    const contextMenu = document.getElementById('contextMenu');
+    const copyImageBtn = document.getElementById('copyImageBtn');
+    const toast = document.getElementById('toast');
+
+    // Image viewing state
+    let zoomLevel = 1;       // 1 = fitted to window, >1 = zoomed in
+    let baseFitScale = 1;    // scale factor to fit image in container
+    let minZoom = 0.1;
+    let maxZoom = 20;
+    let isDragging = false;
+    let isPanning = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let panStartX = 0;
+    let panStartY = 0;
+    let translateX = 0;
+    let translateY = 0;
+    let imageWidth = 0;
+    let imageHeight = 0;
+    let preloadCache = {};
+    let zoomIndicatorTimeout = null;
+    let rightMouseDownPos = null;  // Track right mouse down position for drag vs click detection
+    let toastTimeout = null;
+
+    // ===== Message handling =====
+    window.addEventListener('message', event => {
+      const message = event.data;
+
+      switch (message.type) {
+        case 'init':
+          ViewState.allImages = message.images;
+          ViewState.displayList = message.displayList || message.images;
+          ViewState.annotations = message.annotations || {};
+          ViewState.labels = message.labels || ['类别1', '类别2', '类别3', '类别4', '类别5', '类别6', '类别7', '类别8', '类别9'];
+          ViewState.currentIndex = message.currentIndex || 0;
+
+          // Initialize label select
+          initLabelSelect();
+
+          // Update detail image
+          updateDetailImage();
+          break;
+
+        case 'labelsUpdated':
+          ViewState.annotations = message.annotations || {};
+          updateDetailStatus();
+          break;
+      }
+    });
+
+    // Notify extension that webview is ready
+    vscode.postMessage({ type: 'ready' });
+
+    // Auto-focus body to enable keyboard shortcuts
+    document.body.focus();
+
+    // Focus body when clicking on detail container
+    detailContainer.addEventListener('click', () => {
+      // Use setTimeout to ensure we blur any focused input first
+      setTimeout(() => {
+        if (document.activeElement === jumpInput || document.activeElement === labelSelect) {
+          document.activeElement.blur();
+        }
+        document.body.focus();
+      }, 0);
+    });
+
+    // Also blur inputs on Enter key and refocus body
+    jumpInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        jumpInput.blur();
+        document.body.focus();
+      }
+    });
+
+    labelSelect.addEventListener('change', () => {
+      labelSelect.blur();
+      document.body.focus();
+    });
+
+    // ===== Detail view functionality =====
+    function updateDetailImage() {
+      if (ViewState.displayList.length === 0) return;
+
+      const img = ViewState.displayList[ViewState.currentIndex];
+      if (!img) return;
+
+      // Hide image while loading to prevent flash at wrong zoom level
+      detailImageWrapper.style.visibility = 'hidden';
+
+      // Reset position
+      translateX = 0;
+      translateY = 0;
+
+      detailImage.src = img.uri;
+
+      // Update total count
+      totalCountSpan.textContent = `/ ${ViewState.displayList.length}`;
+
+      // Preload nearby images
+      for (let i = 1; i <= 3; i++) {
+        preloadImage(ViewState.currentIndex + i);
+        preloadImage(ViewState.currentIndex - i);
+      }
+
+      updateDetailStatus();
+    }
+
+    function updateDetailStatus() {
+      const img = ViewState.displayList[ViewState.currentIndex];
+      if (!img) return;
+
+      const label = ViewState.annotations[img.name];
+      const labelText = label ? `标签: ${label}` : '未标注';
+      // Use relativePath if available, otherwise use name
+      const displayName = img.relativePath || img.name;
+      detailStatus.textContent = `${displayName} (${ViewState.currentIndex + 1}/${ViewState.displayList.length}) — ${labelText}`;
+
+      jumpInput.value = ViewState.currentIndex + 1;
+
+      // Update label select
+      labelSelect.value = label || '';
+    }
+
+    function preloadImage(index) {
+      if (index < 0 || index >= ViewState.displayList.length) return;
+      const img = ViewState.displayList[index];
+      if (!img || !img.uri) return;
+
+      if (!preloadCache[img.uri]) {
+        const image = new Image();
+        image.src = img.uri;
+        preloadCache[img.uri] = image;
+      }
+    }
+
+    function prevImage() {
+      if (ViewState.displayList.length === 0) return;
+      ViewState.currentIndex = (ViewState.currentIndex - 1 + ViewState.displayList.length) % ViewState.displayList.length;
+      updateDetailImage();
+    }
+
+    function nextImage() {
+      if (ViewState.displayList.length === 0) return;
+      ViewState.currentIndex = (ViewState.currentIndex + 1) % ViewState.displayList.length;
+      updateDetailImage();
+    }
+
+    function goBackToGrid() {
+      vscode.postMessage({ type: 'backToGrid' });
+    }
+
+    // ===== Label selection =====
+    function initLabelSelect() {
+      labelSelect.innerHTML = '<option value="">未标注</option>';
+      ViewState.labels.forEach(label => {
+        const option = document.createElement('option');
+        option.value = label;
+        option.textContent = label;
+        labelSelect.appendChild(option);
+      });
+    }
+
+    labelSelect.addEventListener('change', () => {
+      const img = ViewState.displayList[ViewState.currentIndex];
+      if (!img) return;
+
+      const label = labelSelect.value;
+      ViewState.annotations[img.name] = label || undefined;
+
+      vscode.postMessage({
+        type: 'setLabel',
+        imageName: img.name,
+        label: label
+      });
+
+      updateDetailStatus();
+    });
+
+    // ===== Image zoom and pan =====
+    detailImage.onload = function () {
+      // Get natural dimensions
+      imageWidth = detailImage.naturalWidth;
+      imageHeight = detailImage.naturalHeight;
+
+      // Calculate fit scale and set image CSS dimensions directly
+      fitImageToContainer();
+
+      // Show image after correct size is applied
+      detailImageWrapper.style.visibility = 'visible';
+    };
+
+    function fitImageToContainer() {
+      const containerWidth = detailContainer.clientWidth;
+      const containerHeight = detailContainer.clientHeight;
+
+      if (!imageWidth || !imageHeight || !containerWidth || !containerHeight) return;
+
+      // Calculate scale to fit image in container while maintaining aspect ratio
+      const scaleX = containerWidth / imageWidth;
+      const scaleY = containerHeight / imageHeight;
+      baseFitScale = Math.min(scaleX, scaleY);
+
+      // Set image element's actual CSS dimensions to the fitted size
+      detailImage.style.width = Math.round(imageWidth * baseFitScale) + 'px';
+      detailImage.style.height = Math.round(imageHeight * baseFitScale) + 'px';
+
+      // Reset interactive zoom and translation
+      zoomLevel = 1;
+      translateX = 0;
+      translateY = 0;
+      applyTransform();
+    }
+
+    function applyTransform() {
+      detailImageWrapper.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+      showZoomIndicator();
+    }
+
+    function showZoomIndicator() {
+      // Show actual zoom percentage relative to natural image size
+      const percentage = Math.round(baseFitScale * zoomLevel * 100);
+      zoomIndicator.textContent = `${percentage}%`;
+      zoomIndicator.classList.add('visible');
+
+      if (zoomIndicatorTimeout) {
+        clearTimeout(zoomIndicatorTimeout);
+      }
+      zoomIndicatorTimeout = setTimeout(() => {
+        zoomIndicator.classList.remove('visible');
+      }, 1000);
+    }
+
+    // Mouse wheel zoom - zoom towards mouse position
+    detailContainer.addEventListener('wheel', (e) => {
+      e.preventDefault();
+
+      // Calculate new zoom level
+      const delta = e.deltaY > 0 ? 0.9 : 1.1;
+      const oldZoom = zoomLevel;
+      zoomLevel = Math.max(minZoom, Math.min(maxZoom, zoomLevel * delta));
+
+      // Get container dimensions and center
+      const containerRect = detailContainer.getBoundingClientRect();
+      const centerX = containerRect.width / 2;
+      const centerY = containerRect.height / 2;
+
+      // Mouse position relative to container
+      const mouseX = e.clientX - containerRect.left;
+      const mouseY = e.clientY - containerRect.top;
+
+      // Mouse offset from center (in pixels)
+      const offsetX = mouseX - centerX;
+      const offsetY = mouseY - centerY;
+
+      // Calculate zoom change
+      const zoomRatio = zoomLevel / oldZoom;
+
+      // Adjust translation to zoom towards mouse position
+      // The offset scales with zoom, so we need to compensate
+      translateX = translateX * zoomRatio - offsetX * (zoomRatio - 1);
+      translateY = translateY * zoomRatio - offsetY * (zoomRatio - 1);
+
+      applyTransform();
+    }, { passive: false });
+
+    // Drag to pan
+    detailContainer.addEventListener('mousedown', (e) => {
+      // Hide context menu on any mousedown
+      hideContextMenu();
+
+      if (e.button === 0 || e.button === 2) {
+        isPanning = true;
+        panStartX = e.clientX - translateX;
+        panStartY = e.clientY - translateY;
+        detailContainer.classList.add('dragging');
+        e.preventDefault();
+
+        // Track right mouse button position for drag vs click detection
+        if (e.button === 2) {
+          rightMouseDownPos = { x: e.clientX, y: e.clientY };
+        }
+      }
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!isPanning) return;
+
+      translateX = e.clientX - panStartX;
+      translateY = e.clientY - panStartY;
+
+      applyTransform();
+    });
+
+    document.addEventListener('mouseup', (e) => {
+      if (isPanning) {
+        isPanning = false;
+        detailContainer.classList.remove('dragging');
+      }
+
+      // Right button released: check if it was a click (not a drag)
+      if (e.button === 2 && rightMouseDownPos) {
+        const dx = Math.abs(e.clientX - rightMouseDownPos.x);
+        const dy = Math.abs(e.clientY - rightMouseDownPos.y);
+        // If mouse barely moved, treat as right-click → show context menu
+        if (dx < 5 && dy < 5) {
+          showContextMenu(e.clientX, e.clientY);
+        }
+        rightMouseDownPos = null;
+      }
+    });
+
+    detailContainer.addEventListener('mouseleave', () => {
+      if (isPanning) {
+        isPanning = false;
+        detailContainer.classList.remove('dragging');
+      }
+    });
+
+    // Prevent default context menu on right click
+    detailContainer.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      return false;
+    });
+
+    // ===== Custom context menu =====
+    function showContextMenu(x, y) {
+      // Position the menu, ensure it doesn't overflow viewport
+      const menuWidth = 160;
+      const menuHeight = 40;
+      const maxX = window.innerWidth - menuWidth - 5;
+      const maxY = window.innerHeight - menuHeight - 5;
+
+      contextMenu.style.left = Math.min(x, maxX) + 'px';
+      contextMenu.style.top = Math.min(y, maxY) + 'px';
+      contextMenu.classList.add('visible');
+    }
+
+    function hideContextMenu() {
+      contextMenu.classList.remove('visible');
+    }
+
+    // Hide context menu when clicking elsewhere
+    document.addEventListener('mousedown', (e) => {
+      if (!contextMenu.contains(e.target)) {
+        hideContextMenu();
+      }
+    });
+
+    // Copy image button click
+    copyImageBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      hideContextMenu();
+
+      const img = ViewState.displayList[ViewState.currentIndex];
+      if (!img) return;
+
+      try {
+        // Load the image into a temporary Image element to get pixel data
+        const tempImg = new Image();
+        tempImg.crossOrigin = 'anonymous';
+
+        await new Promise((resolve, reject) => {
+          tempImg.onload = resolve;
+          tempImg.onerror = () => reject(new Error('图片加载失败'));
+          tempImg.src = img.uri;
+        });
+
+        // Draw image to canvas to get PNG blob
+        const canvas = document.createElement('canvas');
+        canvas.width = tempImg.naturalWidth;
+        canvas.height = tempImg.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(tempImg, 0, 0);
+
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(b => {
+            if (b) resolve(b);
+            else reject(new Error('无法生成图片数据'));
+          }, 'image/png');
+        });
+
+        // Use Clipboard API to write the image blob
+        await navigator.clipboard.write([
+          new ClipboardItem({ 'image/png': blob })
+        ]);
+
+        showToast('✅ 图片已复制到剪贴板', 'success');
+      } catch (err) {
+        showToast('❌ 复制失败: ' + (err.message || '未知错误'), 'error');
+      }
+    });
+
+    function showToast(message, type) {
+      toast.textContent = message;
+      toast.className = 'toast ' + type + ' visible';
+
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.remove('visible');
+      }, 2000);
+    }
+
+    // Double click to reset zoom and fit to container
+    detailContainer.addEventListener('dblclick', (e) => {
+      fitImageToContainer();
+    });
+
+    // ===== Keyboard shortcuts =====
+    document.addEventListener('keydown', (e) => {
+      // Don't handle if focus is on jump input or label select
+      if (document.activeElement === jumpInput || document.activeElement === labelSelect) {
+        return;
+      }
+
+      // ESC to go back to grid
+      if (e.key === 'Escape') {
+        goBackToGrid();
+        return;
+      }
+
+      // Number keys 1-9 for quick label selection
+      if (e.key >= '1' && e.key <= '9') {
+        const labelIndex = parseInt(e.key) - 1;
+        if (labelIndex < ViewState.labels.length) {
+          const label = ViewState.labels[labelIndex];
+          const img = ViewState.displayList[ViewState.currentIndex];
+          if (img) {
+            ViewState.annotations[img.name] = label;
+            labelSelect.value = label;
+            vscode.postMessage({
+              type: 'setLabel',
+              imageName: img.name,
+              label: label
+            });
+            updateDetailStatus();
+          }
+        }
+        return;
+      }
+
+      // Navigation
+      if (e.key === 'ArrowLeft' || e.key === 'q' || e.key === 'Q') prevImage();
+      if (e.key === 'ArrowRight' || e.key === 'e' || e.key === 'E') nextImage();
+
+      // Plus/Minus to zoom
+      if (e.key === '+' || e.key === '=') {
+        zoomLevel = Math.min(maxZoom, zoomLevel * 1.2);
+        applyTransform();
+      }
+      if (e.key === '-' || e.key === '_') {
+        zoomLevel = Math.max(minZoom, zoomLevel / 1.2);
+        applyTransform();
+      }
+      // Zero to reset zoom
+      if (e.key === '0') {
+        fitImageToContainer();
+      }
+    });
+
+    // Jump input
+    jumpInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const val = jumpInput.value.trim();
+        const num = parseInt(val, 10);
+        if (!isNaN(num) && num >= 1 && num <= ViewState.displayList.length) {
+          ViewState.currentIndex = num - 1;
+          updateDetailImage();
+          jumpInput.value = num;
+        } else {
+          jumpInput.value = ViewState.currentIndex + 1;
+        }
+      }
+    });
+
+    // Window resize - refit image
+    window.addEventListener('resize', () => {
+      fitImageToContainer();
+    });
+
+    // Initialize label select with default labels
+    initLabelSelect();
+  </script>
+</body>
+
+</html>

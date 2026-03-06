@@ -1,0 +1,86 @@
+{
+  "name": "vscode-image-viewer",
+  "displayName": "Image Viewer",
+  "description": "A powerful image viewer with zoom, pan, navigation, and annotation features",
+  "version": "0.0.1",
+  "publisher": "wemchao",
+  "author": "wemchao",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "image",
+    "viewer",
+    "annotation",
+    "labeling",
+    "browser",
+    "gallery",
+    "photo",
+    "picture"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wemchao/vscode-image-viewer"
+  },
+  "bugs": {
+    "url": "https://github.com/wemchao/vscode-image-viewer/issues"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "imageViewer.openFolder",
+        "title": "Open Folder in Image Browser",
+        "category": "Image Browser"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "imageViewer.viewer",
+        "displayName": "Image Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.{bmp,gif,ico,jpg,jpeg,png,svg,webp,tif,tiff}"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "when": "explorerResourceIsFolder",
+          "command": "imageViewer.openFolder",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src",
+    "build": "npm run compile && npx vsce package"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.2",
+    "@types/node": "^20.x",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^8.54.0",
+    "@typescript-eslint/parser": "^8.54.0",
+    "eslint": "^9.39.2",
+    "typescript": "^5.3.0",
+    "typescript-eslint": "^8.54.0",
+    "@vscode/vsce": "^3.2.1"
+  },
+  "dependencies": {}
+}

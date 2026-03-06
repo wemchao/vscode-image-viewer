@@ -1,0 +1,40 @@
+{
+  "skills": [
+    {
+      "name": "compile",
+      "description": "编译 TypeScript 代码",
+      "command": "npm run compile",
+      "permission": "Bash(npm run compile:*)"
+    },
+    {
+      "name": "build",
+      "description": "构建并打包 VSIX 扩展",
+      "command": "npm run build",
+      "permission": "Bash(npm run build:*)"
+    },
+    {
+      "name": "watch",
+      "description": "监听模式编译（开发时使用）",
+      "command": "npm run watch",
+      "permission": "Bash(npm run watch:*)"
+    },
+    {
+      "name": "install",
+      "description": "安装生成的 VSIX 扩展到 VSCode",
+      "command": "code --install-extension vscode-image-viewer-0.0.1.vsix",
+      "permission": "Bash(code --install-extension:*)"
+    },
+    {
+      "name": "lint",
+      "description": "运行 ESLint 检查代码规范",
+      "command": "npm run lint",
+      "permission": "Bash(npm run lint:*)"
+    },
+    {
+      "name": "rebuild",
+      "description": "清理并重新构建项目",
+      "command": "rm -rf out && npm run build",
+      "permission": "Bash(rm -rf out:*)"
+    }
+  ]
+}

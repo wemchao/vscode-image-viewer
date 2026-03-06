@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+  <title>图像浏览</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: sans-serif;
+      background: #000;
+    }
+
+    #container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 60px;
+      overflow: hidden;
+      cursor: grab;
+    }
+
+    #container:active {
+      cursor: grabbing;
+    }
+
+    #gallery-image {
+      position: absolute;
+      transform-origin: 0 0;
+      transition: transform 0.3s ease;
+    }
+
+    .bottom-controls {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 60px;
+      background: rgba(40, 40, 40, 0.95);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1em;
+      z-index: 10;
+    }
+
+    button {
+      margin: 0 0.5em;
+      padding: 0.5em 1.5em;
+      font-size: 1em;
+      cursor: pointer;
+      border: none;
+      border-radius: 4px;
+      background: #555;
+      color: #fff;
+    }
+
+    button:hover {
+      background: #666;
+    }
+
+    button.mark-pass {
+      background: #4CAF50;
+    }
+
+    button.mark-pass:hover {
+      background: #45a049;
+    }
+
+    button.mark-fail {
+      background: #f44336;
+    }
+
+    button.mark-fail:hover {
+      background: #da190b;
+    }
+
+    .label-container {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5em;
+      align-items: center;
+    }
+
+    .label-input-group {
+      display: flex;
+      gap: 0.5em;
+      align-items: center;
+    }
+
+    #label-select {
+      width: 150px;
+      padding: 0.5em;
+      border: 1px solid #666;
+      border-radius: 4px;
+      background: #333;
+      color: #fff;
+      font-size: 1em;
+      text-align: center;
+      cursor: pointer;
+    }
+
+    #label-select:focus {
+      outline: none;
+      border-color: #4CAF50;
+    }
+
+    button.mark-label {
+      background: #2196F3;
+      min-width: 60px;
+    }
+
+    button.mark-label:hover {
+      background: #0b7dda;
+    }
+
+    .shortcut-hint {
+      font-size: 0.75em;
+      color: #999;
+      margin-left: 0.3em;
+    }
+
+    #jump-input-container {
+      display: inline-flex;
+      border: 1px solid #666;
+      border-radius: 4px;
+      overflow: hidden;
+      background: #333;
+      font-size: 16px;
+    }
+
+    #jump-input {
+      width: 60px;
+      text-align: right;
+      border: none;
+      outline: none;
+      padding: 0.5em 0.8em;
+      background: #333;
+      color: #fff;
+      font-size: inherit;
+    }
+
+    #jump-input-container span {
+      padding: 0.5em 0.8em;
+      background: #444;
+      color: #aaa;
+    }
+
+    #status {
+      position: fixed;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 14px;
+      background: rgba(0, 0, 0, 0.7);
+      color: #fff;
+      padding: 0.5em 1em;
+      border-radius: 5px;
+      z-index: 10;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="status"></div>
+  <div id="container">
+    <img id="gallery-image" src="" alt="Image">
+  </div>
+
+  <div class="bottom-controls">
+    <button id="back-btn" onclick="goBack()">← 返回缩略图</button>
+    <div id="jump-input-container">
+      <input id="jump-input" type="text" inputmode="numeric" pattern="[0-9]*" />
+      <span id="total-count">/ {{ allImages|length }}</span>
+    </div>
+    <button onclick="prevImage()">← 上一张</button>
+    <button onclick="nextImage()">下一张 →</button>
+    <div class="label-container">
+      <div class="label-input-group">
+        <select id="label-select" onchange="onLabelChange()">
+          <option value="">未标注</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const allImages = {{ images | tojson | safe }};
+    const annotations = {{ annotations | tojson | safe }};
+    const serverLabels = {{ labels | tojson | safe }};
+    const isRecursive = {{ is_recursive | tojson }};  // 是否为递归模式
+    const preloadCache = {};
+
+    // 从 URL 参数获取筛选后的图片列表
+    const urlParams = new URLSearchParams(window.location.search);
+    const filteredParam = urlParams.get('filtered');
+    const filterType = urlParams.get('filter');  // 筛选类型
+    let images = allImages;
+    let isFilteredMode = false;
+
+    if (filteredParam) {
+      try {
+        images = JSON.parse(decodeURIComponent(filteredParam));
+        isFilteredMode = true;
+      } catch (e) {
+        console.error('Failed to parse filtered images:', e);
+        images = allImages;
+      }
+    }
+
+    let currentIndex = {{ start_index }};  // 从服务器获取起始索引
+    let isUpdatingSelect = false;  // 用于区分用户选择和程序更新
+
+    // 确保 currentIndex 在有效范围内
+    if (currentIndex < 0) currentIndex = 0;
+    if (currentIndex >= images.length) currentIndex = Math.max(0, images.length - 1);
+    const container = document.getElementById('container');
+    const image = document.getElementById("gallery-image");
+    const statusDiv = document.getElementById("status");
+    const jumpInput = document.getElementById("jump-input");
+    const labelSelect = document.getElementById("label-select");
+    const totalCountSpan = document.getElementById("total-count");
+
+    let scale = 1;
+    let isZoomed = false;
+    let currentScale = 1;
+
+    // 分类存储：键是图片名，值是自定义标签
+    const classifications = {};
+    Object.assign(classifications, annotations);  // 初始化标注
+
+    // 从服务器加载的类别列表
+    let labelCategories = serverLabels.length > 0 ? serverLabels : ['类别1', '类别2', '类别3', '类别4', '类别5', '类别6', '类别7', '类别8', '类别9'];
+
+    // 初始化下拉框选项
+    function initLabelSelect() {
+      const currentValue = labelSelect.value;  // 保存当前选中值
+      labelSelect.innerHTML = '<option value="">未标注</option>';
+      labelCategories.forEach((label, index) => {
+        const option = document.createElement('option');
+        option.value = label;
+        option.textContent = `${index + 1}. ${label}`;
+        labelSelect.appendChild(option);
+      });
+      labelSelect.value = currentValue;  // 恢复选中值
+    }
+
+    // 通过数字键选择类别
+    function selectCategoryByNumber(num) {
+      if (num >= 1 && num <= labelCategories.length) {
+        const label = labelCategories[num - 1];
+        const imgName = images[currentIndex];
+
+        // 直接标记，不通过下拉框（避免触发 onchange）
+        classifications[imgName] = label;
+        sendClassification(imgName, label);
+
+        // 更新下拉框显示和状态文本
+        isUpdatingSelect = true;
+        labelSelect.value = label;
+        isUpdatingSelect = false;
+        updateStatus();
+      }
+    }
+
+    function preload(index) {
+      if (index < 0 || index >= images.length) return;
+      const imgPath = `/image/{{ path }}/` + images[index];
+      if (!preloadCache[imgPath]) {
+        const img = new Image();
+        img.src = imgPath;
+        preloadCache[imgPath] = img;
+      }
+    }
+
+    function updateStatus() {
+      const idxDisplay = currentIndex + 1;
+      const total = images.length;
+      const currentImage = images[currentIndex];
+
+      if (!currentImage) {
+        statusDiv.textContent = `错误: 无效的图片索引 ${currentIndex}`;
+        return;
+      }
+
+      let cls = classifications[currentImage];
+      let clsText = cls ? `标签: ${cls}` : '未标记';
+      statusDiv.textContent = `${currentImage}  —  ${clsText}`;
+      jumpInput.value = currentIndex + 1;  // 同步输入框显示编号
+
+      // 更新下拉框显示当前标签（不触发 onchange）
+      isUpdatingSelect = true;
+      labelSelect.value = cls || '';
+      isUpdatingSelect = false;
+    }
+
+    function updateImage() {
+      isZoomed = false;
+      const newSrc = `/image/{{ path }}/` + images[currentIndex];
+      image.src = newSrc;
+
+      // 预加载当前索引前后各3张图片
+      for (let i = 1; i <= 3; i++) {
+        preload(currentIndex + i);
+        preload(currentIndex - i);
+      }
+      updateStatus();
+    }
+
+    image.onload = function () {
+      resizeImage();
+    };
+
+    function resizeImage() {
+      const img = new Image();
+      img.src = image.src;
+      img.onload = () => {
+        const imgRatio = img.width / img.height;
+        const winRatio = window.innerWidth / (window.innerHeight - 120);
+
+        if (imgRatio > winRatio) {
+          scale = window.innerWidth / img.width;
+        } else {
+          scale = (window.innerHeight - 120) / img.height;
+        }
+        currentScale = scale;
+        applyTransform();
+      };
+    }
+
+    function applyTransform() {
+      const imgWidth = image.naturalWidth * currentScale;
+      const imgHeight = image.naturalHeight * currentScale;
+      const containerWidth = container.clientWidth;
+      const containerHeight = container.clientHeight;
+      const left = Math.max(0, (containerWidth - imgWidth) / 2);
+      const top = Math.max(0, (containerHeight - imgHeight) / 2);
+      image.style.left = `${left}px`;
+      image.style.top = `${top}px`;
+      image.style.width = `${imgWidth}px`;
+      image.style.height = `${imgHeight}px`;
+    }
+
+    function prevImage() {
+      currentIndex = (currentIndex - 1 + images.length) % images.length;
+      updateImage();
+    }
+
+    function nextImage() {
+      currentIndex = (currentIndex + 1) % images.length;
+      updateImage();
+    }
+
+    function sendClassification(imageName, label) {
+      fetch('/classify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          image: imageName,
+          label: label,
+          subpath: "{{ path }}"
+        })
+      }).then(response => {
+        if (!response.ok) {
+          alert("标记上传失败");
+        }
+      }).catch(err => {
+        alert("网络错误: " + err);
+      });
+    }
+
+    function markSelectedLabel() {
+      const label = labelSelect.value;
+      const imgName = images[currentIndex];
+
+      if (!label) {
+        // 未标注状态，发送空字符串清除标签
+        delete classifications[imgName];
+        sendClassification(imgName, '');
+        updateStatus();
+        return;
+      }
+
+      classifications[imgName] = label;
+      sendClassification(imgName, label);
+      updateStatus();
+    }
+
+    // 下拉框选择改变时自动标记
+    function onLabelChange() {
+      if (!isUpdatingSelect) {
+        markSelectedLabel();
+      }
+    }
+
+    function goBack() {
+      // 返回缩略图视图（根据模式选择正确的路由）
+      // 如果是筛选模式，在返回 URL 中添加筛选参数
+      let filterParam = '';
+      if (isFilteredMode && filterType) {
+        filterParam = `#filter=${encodeURIComponent(filterType)}`;
+      }
+
+      if (isRecursive) {
+        window.location.href = `/gallery_recursive/{{ path }}${filterParam}`;
+      } else {
+        window.location.href = `/gallery/{{ path }}${filterParam}`;
+      }
+    }
+
+    document.addEventListener('keydown', function (e) {
+      // 如果焦点在跳转输入框中，不处理数字快捷键
+      if (document.activeElement === jumpInput) {
+        return;
+      }
+
+      // ESC 键返回缩略图
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        goBack();
+        return;
+      }
+
+      // 数字键 1-9 快速选择类别
+      if (e.key >= '1' && e.key <= '9') {
+        e.preventDefault();
+        selectCategoryByNumber(parseInt(e.key));
+        return;
+      }
+
+      // 导航快捷键
+      if (e.key === 'ArrowLeft' || e.key === 'q' || e.key === 'Q') prevImage();
+      if (e.key === 'ArrowRight' || e.key === 'e' || e.key === 'E') nextImage();
+    });
+
+    // 初始化输入框显示当前索引（1-based）
+    jumpInput.value = currentIndex + 1;
+    jumpInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        let val = jumpInput.value.trim();
+        let num = parseInt(val, 10);
+        if (!isNaN(num)) {
+          // 限制范围
+          if (num < 1) num = 1;
+          if (num > images.length) num = images.length;
+          currentIndex = num - 1;
+          updateImage();
+          jumpInput.value = num; // 规范格式
+        } else {
+          // 非法输入，恢复成当前索引
+          jumpInput.value = currentIndex + 1;
+        }
+      }
+    });
+
+    // Click to zoom (拖拽后不触发)
+    image.addEventListener('click', (e) => {
+      // 如果刚刚拖拽过，不触发点击缩放
+      if (hasMoved) {
+        return;
+      }
+
+      const rect = image.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+
+      const clickImgX = clickX / currentScale;
+      const clickImgY = clickY / currentScale;
+
+      if (!isZoomed) {
+        currentScale = scale * 2;
+        applyTransform();
+        container.scrollLeft = clickImgX * currentScale - clickX;
+        container.scrollTop = clickImgY * currentScale - clickY;
+      } else {
+        currentScale = scale;
+        applyTransform();
+        container.scrollLeft = 0;
+        container.scrollTop = 0;
+      }
+      isZoomed = !isZoomed;
+    });
+
+    // Mouse wheel zoom
+    container.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 0.9 : 1.1;
+      const rect = image.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const oldScale = currentScale;
+      currentScale = Math.max(scale * 0.5, Math.min(scale * 5, currentScale * delta));
+
+      // Zoom towards mouse position
+      const imgX = (container.scrollLeft + mouseX) / oldScale;
+      const imgY = (container.scrollTop + mouseY) / oldScale;
+
+      applyTransform();
+
+      container.scrollLeft = imgX * currentScale - mouseX;
+      container.scrollTop = imgY * currentScale - mouseY;
+
+      isZoomed = currentScale > scale;
+    });
+
+    // Drag to pan (支持左右键拖拽)
+    let isDragging = false;
+    let hasMoved = false;  // 记录是否真正拖拽过
+    let isRightDrag = false;
+    let startX, startY, scrollLeft, scrollTop;
+    let animationFrameId = null;
+
+    container.addEventListener('mousedown', (e) => {
+      // 左键(button=0)或右键(button=2)都可以拖拽
+      if (e.button === 0 || e.button === 2) {
+        isDragging = true;
+        hasMoved = false;
+        isRightDrag = e.button === 2;
+        startX = e.clientX;
+        startY = e.clientY;
+        scrollLeft = container.scrollLeft;
+        scrollTop = container.scrollTop;
+        e.preventDefault(); // 阻止默认行为
+      }
+    });
+
+    container.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      // 如果移动距离超过 5px，视为拖拽
+      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+        hasMoved = true;
+      }
+
+      // 使用 requestAnimationFrame 优化性能
+      if (animationFrameId) {
+        cancelAnimationFrame(animationFrameId);
+      }
+
+      animationFrameId = requestAnimationFrame(() => {
+        container.scrollLeft = scrollLeft - dx;
+        container.scrollTop = scrollTop - dy;
+        animationFrameId = null;
+      });
+    });
+
+    container.addEventListener('mouseup', (e) => {
+      if (isDragging && (e.button === 0 || e.button === 2)) {
+        isDragging = false;
+        isRightDrag = false;
+        if (animationFrameId) {
+          cancelAnimationFrame(animationFrameId);
+          animationFrameId = null;
+        }
+        // 延迟重置 hasMoved，让 click 事件有时间读取
+        setTimeout(() => {
+          hasMoved = false;
+        }, 10);
+      }
+    });
+
+    container.addEventListener('mouseleave', () => {
+      isDragging = false;
+      isRightDrag = false;
+      hasMoved = false;
+      if (animationFrameId) {
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
+      }
+    });
+
+    // 阻止右键菜单
+    container.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      return false;
+    });
+
+    window.addEventListener('resize', resizeImage);
+
+    // 初始化时加载当前图片，预加载前后3张，更新状态
+    updateImage();
+    for (let i = 1; i <= 3; i++) {
+      preload(currentIndex + i);
+      preload(currentIndex - i);
+    }
+    initLabelSelect();
+
+    // 更新图片总数显示（筛选模式下显示筛选后的数量）
+    totalCountSpan.textContent = `/ ${images.length}`;
+  </script>
+</body>
+
+</html>
