@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run compile:*)",
+      "Bash(npm run build:*)",
+      "Bash(ls:*)",
+      "Bash(code --install-extension:*)",
+      "Bash(\"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code\" --install-extension /Users/horizon/Desktop/vscode-image-viewer/vscode-image-viewer-0.0.1.vsix)",
+      "Bash(\"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code\":*)",
+      "Bash(code --help:*)",
+      "Bash(git checkout media/detail.html)",
+      "Bash(export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\")"
+    ]
+  }
+}

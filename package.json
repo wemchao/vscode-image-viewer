@@ -1,6 +1,6 @@
 {
-  "name": "vscode-image-viewer",
-  "displayName": "Image Viewer",
+  "name": "best-image-viewer",
+  "displayName": "Best Image Viewer",
   "description": "A powerful image viewer with zoom, pan, navigation, and annotation features",
   "version": "0.0.1",
   "publisher": "wemchao",
@@ -44,7 +44,7 @@
     "customEditors": [
       {
         "viewType": "imageViewer.viewer",
-        "displayName": "Image Viewer",
+        "displayName": "Best Image Viewer",
         "selector": [
           {
             "filenamePattern": "*.{bmp,gif,ico,jpg,jpeg,png,svg,webp,tif,tiff}"
